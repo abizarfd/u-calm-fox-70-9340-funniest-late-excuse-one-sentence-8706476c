@@ -71,6 +71,90 @@ def list_candidates():
         print("%d. [%d chars] %s" % (index, len(candidate), candidate))
 
 
+# Stock reasons the judge brief calls out, plus the tropes the public
+# entries for this bounty already flooded (geese, Roomba unions,
+# sentient elevators, GPS weddings, parrots, mimes, smart fridges).
+STALE_WORDS = (
+    "traffic", "alarm", "oversleep", "snooze", "goose", "roomba",
+    "elevator", "lift", "gps", "wedding", "parrot", "mime", "fridge",
+)
+
+# Concrete nouns that anchor a joke in something you can picture.
+CONCRETE_NOUNS = (
+    "wallet", "hamster", "goldfish", "barista", "cup", "guest book",
+    "life story", "godfather", "autograph",
+)
+
+
+def _has_named_entity(text):
+    """True when a capitalised word appears mid-sentence (a name like
+    Kevin or Jhon), or any digit appears: a specific person or number."""
+    words = text.split()
+    for word in words[1:]:
+        stripped = word.strip(",.\"'")
+        # The pronoun "I" / "I'm" is capitalised in every sentence and
+        # is not a named entity; skip it so the check means something.
+        if stripped in ("I", "I'm"):
+            continue
+        if stripped and stripped[0].isupper():
+            return True
+    return any(char.isdigit() for char in text)
+
+
+def audit_variants():
+    """Score every candidate 0-10 against the judge brief's five
+    criteria, in the brief's own order, and return them best first.
+
+    1) it is a late excuse (a late/on-time frame is present);
+    2) the leap: how many escalation steps the sentence packs in
+       (commas mark the beats: 3+ beats is a full arc, 1 beat is flat);
+    3) tightness: one sentence inside the cap, shorter is tighter;
+    4) freshness: no stock reason, no flooded trope, and no "Sorry I'm
+       late" opener (the field's most common opening);
+    5) concrete detail: a named entity or number beats a bare noun.
+    """
+    scored = []
+    for candidate in CANDIDATES:
+        lowered = candidate.lower()
+        score = 0
+        # 1) late excuse frame.
+        if "late" in lowered or "on time" in lowered:
+            score += 2
+        # 2) escalation beats, counted by commas.
+        beats = candidate.count(",")
+        score += 2 if beats >= 3 else (1 if beats == 2 else 0)
+        # 3) tightness: one sentence, and under 150 chars is tightest.
+        try:
+            validate(candidate)
+            score += 2 if len(candidate) <= 150 else 1
+        except ValueError:
+            pass
+        # 4) freshness.
+        if not any(word in lowered for word in STALE_WORDS):
+            score += 1 if candidate.startswith("Sorry I'm late") else 2
+        # 5) concrete detail.
+        if _has_named_entity(candidate):
+            score += 2
+        elif any(noun in lowered for noun in CONCRETE_NOUNS):
+            score += 1
+        scored.append((score, candidate))
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    return scored
+
+
+def run_audit():
+    """Print the audit table and fail unless the chosen line wins it."""
+    ranked = audit_variants()
+    for score, candidate in ranked:
+        mark = " <-- chosen" if candidate == CHOSEN_LINE else ""
+        print("[%d/10] [%d chars] %s%s"
+              % (score, len(candidate), candidate, mark))
+    if ranked[0][1] != CHOSEN_LINE:
+        raise SystemExit("audit failed: chosen line does not win")
+    print("audit passed: chosen line ranks first")
+    return 0
+
+
 def write_entry(path):
     """Validate the chosen line and write it with no trailing newline,
     so the file holds exactly the line's characters."""
@@ -89,10 +173,17 @@ def main(argv=None):
         action="store_true",
         help="list the judged candidates with their lengths and exit",
     )
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="score the candidates against the judge brief and exit",
+    )
     args = parser.parse_args(argv)
     if args.list:
         list_candidates()
         return 0
+    if args.audit:
+        return run_audit()
     path = os.environ.get("OUTPUT_PATH", "/output/entry.txt")
     written, size = write_entry(path)
     print("wrote %d characters to %s" % (size, written))
